@@ -105,8 +105,3 @@ Bidirectional VNet Peering is configured with `allow_forwarded_traffic = true`:
 * **Outputs:**
   * `test_vm_public_ip` — Public IP address of `vm-test-spoke1`
 * **Provisioned Resource Types:** Resource Groups, Virtual Networks, Subnets, Network Security Groups & Associations, VNet Peerings, Public IPs, Azure Firewall, Route Tables/Routes/Associations, Firewall Network Rule Collections, Private DNS Zones/Links/A Records, Network Interfaces, and Linux Virtual Machines.
-
-## 7. Operational Notes & Cleanup Warnings
-
-* **Terraform syntax fixes needed in current config:** Close `output "test_vm_public_ip"` with `}` before `resource "azurerm_network_security_group" "nsg-dev"`, and remove trailing text after `variable "location"`.
-* **Secrets hygiene:** Move `vm_test`'s hardcoded `admin_password` to a variable or local secret file excluded by `.gitignore` before pushing to GitHub.
