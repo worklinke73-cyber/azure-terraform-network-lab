@@ -1,223 +1,112 @@
-Sahab Tech – Azure Hub-and-Spoke Network Infrastructure
+# Sahab Tech – Azure Hub-and-Spoke Network Infrastructure
 
-1. Project Overview
+## 1. Project Overview
 
-This project, named Sahab Tech, focuses on designing and deploying a cloud network infrastructure in Microsoft Azure using Terraform (Infrastructure as Code).
+This project, named **Sahab Tech**, focuses on designing and deploying a cloud network infrastructure in Microsoft Azure using **Terraform** (`azurerm` provider `~>3.0`, Infrastructure as Code).
 
-The architecture consists of three Virtual Networks (VNets) organized in a Hub-and-Spoke topology. All resources are deployed within the same Azure Resource Group, rglab1, unless otherwise specified.
+The architecture consists of three Virtual Networks (VNets) organized in a **Hub-and-Spoke** topology. All resources are deployed within the same Azure Resource Group, `rglab1`, unless otherwise specified.
 
-The project aims to implement secure network connectivity, centralized traffic inspection, network segmentation, routing, and private DNS resolution.
+The project implements secure network connectivity, centralized traffic inspection, network segmentation, custom routing, private DNS resolution, and Linux virtual machines for testing and web hosting.
 
-2. Azure Resource Group
+## 2. Azure Resource Group
 
-Resource Group: rglab1
+* **Resource Group:** `rglab1`
+* **Location:** `denmarkeast` (Denmark East — default in `var.location`; update `variables.tf` if deploying to another region such as UAE North)
 
-Location: UAE North
+## 3. Virtual Network Architecture
 
-3. Virtual Network Architecture
+### 3.1 Vnet1 – Hub Network
 
-3.1 Vnet1 – Hub Network
+* **Azure Name:** `Vnetlab1`
+* **Location:** `denmarkeast`
+* **Address Space:** `10.20.0.0/21`
+* **Role:** Central network (Hub)
 
-Azure Name: Vnetlab1
+| Subnet (Terraform Name) | Address Prefix | Purpose / Notes |
+| :--- | :--- | :--- |
+| `devsub` (Development) | `10.20.0.0/24` | Development workload network; associated with NSG `nsg-dev-sub` |
+| `sales` (Sales) | `10.20.1.0/25` | Sales department network |
+| `manag` (Management) | `10.20.1.128/25` | Management department network |
+| `GatewaySubnet` | `10.20.2.0/27` | Reserved for Azure VPN Gateway or hybrid connectivity |
+| `AzureFirewallSubnet` | `10.20.3.0/24` | Hosts Azure Firewall (`sahab_fw`) |
 
-Location: UAE North
+### 3.2 Vnet2 – Spoke 1
 
-Address Space: 10.20.0.0/21
+* **Azure Name:** `Vnetlab2`
+* **Location:** `denmarkeast`
+* **Address Space:** `10.30.0.0/16`
+* **Role:** Spoke network
 
-Role: Central network (Hub)
+| Subnet Name | Address Prefix | Connected Resources |
+| :--- | :--- | :--- |
+| `subnet21` | `10.30.0.0/24` | `vm-test-spoke1` (`nic-vm-test`, `pip-vm-test`), associated with route table `routtable1` |
 
-The Hub VNet contains the following subnets:
+### 3.3 Vnet3 – Spoke 2
 
-Subnet
+* **Azure Name:** `Vnetlab3`
+* **Location:** `denmarkeast`
+* **Address Space:** `10.40.0.0/16`
+* **Role:** Spoke network
 
-Address Prefix
+| Subnet Name | Address Prefix | Connected Resources |
+| :--- | :--- | :--- |
+| `sub-app` | `10.40.0.0/24` | `web-vm` (`netint1`, static private IP `10.40.0.10`), associated with route table `routetable2` |
 
-Purpose
+## 4. Network Connectivity, Compute, and Security
 
-Development
+### 4.1 Virtual Network Peering
 
-10.20.0.0/24
+Bidirectional VNet Peering is configured with `allow_forwarded_traffic = true`:
 
-Development workload network
+* `Vnet1ToVnet2` / `v2to1` between `Vnetlab1` (Hub) and `Vnetlab2` (Spoke 1)
+* `Vnet1ToVnet3` / `Vnet3ToVnet1` between `Vnetlab1` (Hub) and `Vnetlab3` (Spoke 2)
 
-Sales
+### 4.2 Azure Firewall
 
-10.20.1.0/25
+* **Name:** `sahab_fw`
+* **SKU / Tier:** Standard (`AZFW_VNet`)
+* **Subnet:** `AzureFirewallSubnet`
+* **Public IP:** `publicIP` (Static, Standard)
+* **Role:** Centralized traffic inspection and filtering between Spoke networks
 
-Sales department network
+### 4.3 User Defined Routes (UDRs)
 
-Management
+* **Route Table 1 (`routtable1`):** Associated with `subnet21` (`bgp_route_propagation_enabled = false`).
+  * `route1`: Destination `10.40.0.0/16` → Next Hop `VirtualAppliance` (`sahab_fw` private IP)
+* **Route Table 2 (`routetable2`):** Associated with `sub-app` (`bgp_route_propagation_enabled = false`).
+  * `route11`: Destination `10.30.0.0/16` → Next Hop `VirtualAppliance` (`sahab_fw` private IP)
 
-10.20.1.128/25
+### 4.4 Network Security Group (NSG)
 
-Management department network
+* **NSG:** `nsg-dev-sub` associated with `devsub` (`nsg-ass-dev`).
+* **Rule (`sec-rule-1-nsg-dev`):** Priority `100`, Inbound, Allow TCP on destination port `80` from `*` to `*`.
 
-GatewaySubnet
+### 4.5 Azure Firewall Network Rules
 
-10.20.2.0/27
+* `allow-vnet2-to-vnet3` (Priority `100`): Allow TCP port `80` from `10.30.0.0/16` to `10.40.0.0/16`
+* `allow-vnet3-to-vnet2` (Priority `110`): Allow TCP port `80` from `10.40.0.0/16` to `10.30.0.0/16`
 
-Reserved for Azure VPN Gateway or hybrid connectivity
+### 4.6 Virtual Machines
 
-AzureFirewallSubnet
+* **`web-vm` (Spoke 2):** Ubuntu 22.04 LTS (`Standard_B1s`), admin user `ahmed` (password via `var.pass`), attached to `netint1` with static private IP `10.40.0.10`. Bootstraps **Nginx** via `custom_data` serving `"Hello from Sahab WebServer (10.40.0.10)"`.
+* **`vm-test-spoke1` (Spoke 1):** Ubuntu 22.04 LTS (`Standard_B1s`), admin user `azureuser`, attached to `nic-vm-test` (dynamic private IP) with Standard static public IP `pip-vm-test` for SSH access.
 
-10.20.3.0/24
+## 5. Private DNS
 
-Hosts Azure Firewall
+* **Private DNS Zone:** `sahab.internal`
+* **Virtual Network Links** (`registration_enabled = false`): `link-hub` (`Vnetlab1`), `link-spoke1` (`Vnetlab2`), `link-spoke2` (`Vnetlab3`)
+* **DNS A Record:** `webserver.sahab.internal` → `10.40.0.10` (TTL `3600`)
 
-The Development subnet is associated with a Network Security Group named nsg-dev-sub.
+## 6. Infrastructure as Code, Variables, and Outputs
 
-3.2 Vnet2 – Spoke 1
+* **Variables:**
+  * `location` (string, default `"denmarkeast"`)
+  * `pass` (string, sensitive — password for `web-vm`)
+* **Outputs:**
+  * `test_vm_public_ip` — Public IP address of `vm-test-spoke1`
+* **Provisioned Resource Types:** Resource Groups, Virtual Networks, Subnets, Network Security Groups & Associations, VNet Peerings, Public IPs, Azure Firewall, Route Tables/Routes/Associations, Firewall Network Rule Collections, Private DNS Zones/Links/A Records, Network Interfaces, and Linux Virtual Machines.
 
-Azure Name: Vnetlab2
+## 7. Operational Notes & Cleanup Warnings
 
-Location: UAE North
-
-Address Space: 10.30.0.0/16
-
-Role: Spoke network
-
-Subnet configuration:
-
-Subnet
-
-Address Prefix
-
-subnet21
-
-10.30.0.0/24
-
-Vnet2 is connected to the Hub through Virtual Network Peering.
-
-3.3 Vnet3 – Spoke 2
-
-Azure Name: Vnetlab3
-
-Location: UAE North
-
-Address Space: 10.40.0.0/16
-
-Role: Spoke network
-
-Subnet configuration:
-
-Subnet
-
-Address Prefix
-
-sub-app
-
-10.40.0.0/24
-
-Vnet3 is connected to the Hub through Virtual Network Peering.
-
-4. Network Connectivity and Security
-
-4.1 Virtual Network Peering
-
-Bidirectional VNet Peering is configured between:
-
-Vnet1 (Hub) and Vnet2 (Spoke 1).
-
-Vnet1 (Hub) and Vnet3 (Spoke 2).
-
-The Hub-and-Spoke topology provides centralized network connectivity through the Hub.
-
-4.2 Azure Firewall
-
-An Azure Firewall named sahab_fw is deployed in the Hub network.
-
-Firewall SKU: Standard
-
-Firewall Tier: Standard
-
-Subnet: AzureFirewallSubnet
-
-Public IP: publicIP
-
-The firewall provides centralized traffic filtering between the Spoke networks.
-
-4.3 User Defined Routes (UDRs)
-
-Two Route Tables are configured to direct traffic between the Spoke networks through Azure Firewall.
-
-Route Table 1
-
-Name: routtable1
-
-Associated Subnet: subnet21 in Vnet2
-
-Route: route1
-
-Destination: 10.40.0.0/16
-
-Next Hop Type: Virtual Appliance
-
-Next Hop: Azure Firewall private IP address
-
-Route Table 2
-
-Name: routetable2
-
-Associated Subnet: sub-app in Vnet3
-
-Route: route11
-
-Destination: 10.30.0.0/16
-
-Next Hop Type: Virtual Appliance
-
-Next Hop: Azure Firewall private IP address
-
-These routes direct traffic between the two Spoke networks through the centralized firewall.
-
-4.4 Network Security Group (NSG)
-
-A Network Security Group named nsg-dev-sub is associated with the Development subnet in Vnet1.
-
-An inbound security rule is configured to allow TCP traffic on destination port 80.
-
-4.5 Azure Firewall Network Rules
-
-Network Rule Collections are configured to allow HTTP traffic between Vnet2 and Vnet3:
-
-Vnet2 to Vnet3: Allow TCP port 80.
-
-Vnet3 to Vnet2: Allow TCP port 80.
-
-5. Private DNS
-
-An Azure Private DNS Zone named sahab.internal is configured to provide private DNS name resolution.
-
-The DNS Zone is linked to all three Virtual Networks:
-
-Vnet1
-
-Vnet2
-
-Vnet3
-
-Auto-registration is disabled on all Virtual Network Links.
-
-6. Infrastructure as Code
-
-All Azure infrastructure resources are defined and managed using Terraform.
-
-Terraform is used to provision and configure:
-
-Resource Groups
-
-Virtual Networks and Subnets
-
-Network Security Groups
-
-Virtual Network Peerings
-
-Azure Firewall and Public IP
-
-Route Tables and Route Associations
-
-Firewall Network Rule Collections
-
-Azure Private DNS Zone and Virtual Network Links
-
-The project uses Terraform resource references to establish dependencies between related Azure resources.
+* **Terraform syntax fixes needed in current config:** Close `output "test_vm_public_ip"` with `}` before `resource "azurerm_network_security_group" "nsg-dev"`, and remove trailing text after `variable "location"`.
+* **Secrets hygiene:** Move `vm_test`'s hardcoded `admin_password` to a variable or local secret file excluded by `.gitignore` before pushing to GitHub.
