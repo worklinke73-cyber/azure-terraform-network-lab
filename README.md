@@ -1,3 +1,4 @@
+<img width="2267" height="1462" alt="Sahab-AZ700 drawio" src="https://github.com/user-attachments/assets/b57644ba-06f2-4cad-bfee-12f90ec5c49d" />
 # Sahab Tech – Azure Hub-and-Spoke Network Infrastructure
 
 ## 1. Project Overview
